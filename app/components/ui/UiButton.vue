@@ -15,33 +15,46 @@ const props = withDefaults(
   { variant: 'primary', type: 'button' },
 )
 
-const tag = computed(() => (props.to && !props.disabled ? 'NuxtLink' : 'button'))
-const isNativeButton = computed(() => tag.value === 'button')
+const isLink = computed(() => Boolean(props.to) && !props.disabled)
+
+const classes = computed(() => [
+  `ui-btn--${props.variant}`,
+  {
+    'ui-btn--block': props.block,
+    'ui-btn--icon': props.iconOnly,
+    'ui-btn--loading': props.loading,
+    'ui-btn--active': props.active,
+  },
+])
 </script>
 
 <template>
-  <component
-    :is="tag"
+  <NuxtLink
+    v-if="isLink"
+    :to="to"
     class="ui-btn"
-    :class="[
-      `ui-btn--${variant}`,
-      {
-        'ui-btn--block': block,
-        'ui-btn--icon': iconOnly,
-        'ui-btn--loading': loading,
-        'ui-btn--active': active,
-      },
-    ]"
-    :to="tag === 'NuxtLink' ? to : undefined"
-    :type="isNativeButton ? type : undefined"
-    :disabled="isNativeButton ? disabled || loading : undefined"
+    :class="classes"
     :aria-label="ariaLabel"
     :aria-current="ariaCurrent"
     :aria-busy="loading || undefined"
   >
     <span v-if="loading" class="ui-btn__spinner" aria-hidden="true" />
     <slot />
-  </component>
+  </NuxtLink>
+
+  <button
+    v-else
+    class="ui-btn"
+    :class="classes"
+    :type="type"
+    :disabled="disabled || loading"
+    :aria-label="ariaLabel"
+    :aria-current="ariaCurrent"
+    :aria-busy="loading || undefined"
+  >
+    <span v-if="loading" class="ui-btn__spinner" aria-hidden="true" />
+    <slot />
+  </button>
 </template>
 
 <style scoped>

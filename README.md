@@ -57,3 +57,13 @@ app/
 ├── types/request.ts
 └── utils/                     # request-meta.ts, format.ts
 ```
+
+## Публикация на GitHub Pages
+
+В репозитории уже есть workflow `.github/workflows/deploy.yml`: при push в `main` он ставит зависимости, выполняет `npm run generate` с правильным `NUXT_APP_BASE_URL` (учитывает имя репозитория) и публикует `dist/` через GitHub Pages.
+
+1. Создайте репозиторий на GitHub и загрузите в него проект (ветка `main`).
+2. В настройках репозитория: **Settings → Pages → Source: GitHub Actions**.
+3. Сделайте push в `main` — сайт будет доступен по адресу `https://<логин>.github.io/<репозиторий>/`.
+
+Для локальной проверки сборки под подпапку: задайте `NUXT_APP_BASE_URL=/<репозиторий>/` перед `npm run generate`.
