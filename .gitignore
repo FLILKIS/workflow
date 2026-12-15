@@ -1,0 +1,25 @@
+# Nuxt
+.nuxt
+.output
+dist
+node_modules
+.data
+
+# Logs
+*.log
+npm-debug.log*
+
+# Артефакты встроенного браузера MultiTool
+.multitool
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea
+.vscode/*
+!.vscode/extensions.json
+
+# Env
+.env
+.env.*
+!.env.example
