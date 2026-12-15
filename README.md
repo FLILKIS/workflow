@@ -1,20 +1,42 @@
-# WorkFlow — UI и компонентное мышление (Задание №1)
+# WorkFlow — данные, поиск и загрузка (Уровень 2)
 
-UI-прототип системы управления заявками **WorkFlow** на **Nuxt 4** без backend: все данные локальные (mock), интерфейс свёрстан по макету Figma «Уровень 1» (тёмная тема, шрифт Montserrat, градиентный акцент `#635bff → #c548ab`).
+Развитие UI-прототипа системы заявок **WorkFlow** на **Nuxt 4**: список и карточка заявки получают данные с API, состояние поиска и фильтрации синхронизировано с URL, интерфейс корректно работает при загрузке, пустом ответе и временной ошибке сервера.
 
 ## Что реализовано
 
-- Nuxt 4 (`app/`-структура), TypeScript, `<script setup lang="ts">` во всех `.vue`.
-- Два layout'а: общий `default` (шапка приложения) и публичный `public` (лендинг, вход).
-- Страницы: `/`, `/login`, `/dashboard`, `/requests`, `/requests/:id`, `/profile`, плюс страница 404/403 (`app/error.vue`).
-- 14 mock-заявок (статусы: Новая, Назначена, В работе, Ожидание, Эскалирована, Решена, Закрыта; приоритеты: Критический, Высокий, Обычный, Низкий).
-- Карточка заявки: описание, комментарии с отправкой, timeline («История заявки»), параметры с назначением исполнителя (модальное окно) и сменой приоритета.
-- Фильтрация по статусу, приоритету, назначению, поиск по номеру/названию/клиенту, сортировка, пагинация по 12 заявок.
-- Переиспользуемые компоненты: `UiButton`, `UiField`, `UiSelect`, `UiModal`, `UiStatePanel`, `UiAvatar`, `UiIcon`, `RequestTable`, `RequestRow`, `RequestCard`, `RequestList`, `RequestFilters`, `RequestPagination`, `RequestTimeline`, `RequestComments`, `RequestStatusBadge`, `RequestPriorityBadge` и др.
-- Состояния **loading / empty / error** для списка заявок (и loading/error/«не найдена» для карточки).
-- Клавиатурная навигация: меню (стрелки, Home/End, Esc), фильтры-select (стрелки, Enter/Space, Esc), модальные окна (focus trap, Esc, стрелки в radiogroup), видимый `focus-visible`, skip-link.
-- Адаптивность под ширины **360px / 768px / 1280px** (на планшете скрываются колонки «Клиент» и «Исполнитель», на мобильных таблица превращается в карточки, меню — в бургер).
-- Состояния `hover`, `focus`, `disabled` у кнопок, полей, селектов и строк списка.
+- **API (Nitro, `server/api/`)**:
+  - `GET /api/requests` — список заявок с поиском, фильтрами, сортировкой и пагинацией;
+  - `GET /api/requests/:id` — карточка заявки (описание, комментарии, история, параметры);
+  - `GET /api/users`, `GET /api/customers`, `GET /api/categories` — справочники.
+- **Nuxt 4 data fetching**: список, карточка и справочники переведены на `useAsyncData` / `useFetch`.
+- **Query-параметры URL** (прямая ссылка полностью восстанавливает состояние):
+  - `q` — поиск по номеру/названию/описанию;
+  - `status` — `new | assigned | waiting | in_progress | escalated | resolved | closed`;
+  - `priority` — `low | normal | high | critical`;
+  - `assignee` — `none` (без исполнителя) или имя исполнителя;
+  - `sort` — `new | old | priority | title`;
+  - `page` — номер страницы (по 12 заявок).
+- **Debounce поиска** (`useDebounce`, 400 мс): запрос уходит только после паузы в вводе, а не на каждый символ.
+- **Состояния интерфейса**:
+  - skeleton loading (`RequestSkeleton`, скелетон карточки);
+  - empty state «Заявок пока нет»;
+  - отдельный empty state «Ничего не найдено» при пустом результате фильтров/поиска;
+  - error state с понятным сообщением для **HTTP 429** («Слишком много запросов») и **HTTP 500** («Ошибка сервера») и кнопкой **«Повторить загрузку»**.
+- **Устойчивость к неполным данным**: запись без названия показывается как «Без названия», без клиента — «Клиент не указан», без исполнителя — «Не назначен»; при наличии таких записей выводится предупреждение «Часть данных заявки недоступна. Остальные обращения отображаются.».
+- **Типизация**: модели API описаны TypeScript-типами в `app/types/api.ts`, без `any` в ответах API.
+- **Единая трансформация данных** из API в UI-модели — `app/utils/api-transform.ts` (компоненты не дублируют маппинг).
+
+## Демонстрация ошибок 429/500
+
+- На странице «Заявки» и в карточке заявки есть мини-кнопки **«Проверка ошибок: 429 / 500»** — первый запрос вернёт соответствующую ошибку, кнопка «Повторить загрузку» повторит запрос и получит успешный ответ.
+- Через API: `GET /api/requests?simulate=429` (аналогично `simulate=500`) — ошибка воспроизводится один раз, повторный запрос с тем же параметром проходит успешно.
+
+Примеры прямых ссылок:
+
+- `/requests?q=CRM`
+- `/requests?status=new&priority=high&sort=priority`
+- `/requests?assignee=none&page=2`
+- `/requests/1042`
 
 ## Скрипты
 
@@ -22,48 +44,45 @@ UI-прототип системы управления заявками **WorkF
 npm install      # установка зависимостей
 npm run dev      # локальная разработка (http://localhost:3000)
 npm run typecheck
-npm run generate # статическая сборка в dist/ и .output/public
+npm run build    # production-сборка (Node-сервер)
 npm run preview  # предпросмотр собранной версии
 ```
 
-## Демо-сценарии состояний
-
-На странице «Заявки» есть переключатель **«Сценарий данных»**: Обычный / Загрузка / Пустой / Ошибка. Сценарий также задаётся query-параметром:
-
-- `/requests?state=loading` — бесконечная загрузка со skeleton-строками;
-- `/requests?state=empty` — пустой список;
-- `/requests?state=error` — ошибка загрузки с кнопкой «Повторить загрузку».
-
-Демо-доступ на `/login`: почта `0000@mail.demo`, пароль от 6 символов (поля уже заполнены).
+> Для работы API нужен Node-сервер Nuxt (`npm run dev` или `npm run build` + `npm run preview`). Статическая генерация `npm run generate` не включает серверные эндпоинты `server/api`.
 
 ## Структура
 
 ```
 app/
 ├── app.vue
-├── error.vue                  # 404 / 403
-├── assets/
-│   ├── css/ (fonts.css, main.css)
-│   ├── fonts/                 # Montserrat, Nunito Sans (локально)
-│   └── images/hero-ring.png   # графика из макета
 ├── components/
-│   ├── app/                   # AppHeader, AppPublicHeader, AppLogo, MobileMenu, AppFooter, KpiCard, KpiGrid
-│   ├── requests/              # RequestList, RequestTable, RequestRow, RequestCard, RequestFilters, ...
-│   └── ui/                    # UiButton, UiField, UiSelect, UiModal, UiStatePanel, UiAvatar, UiIcon
-├── composables/               # useRequests, useAuth, useDensity
-├── data/requests.ts           # mock-данные (14 заявок)
-├── layouts/                   # default.vue, public.vue
-├── pages/                     # index, login, dashboard, profile, requests/index, requests/[id]
-├── types/request.ts
-└── utils/                     # request-meta.ts, format.ts
+│   ├── app/                   # AppHeader, MobileMenu, KpiGrid, ...
+│   ├── requests/              # RequestFilters, RequestList/Table/Row, RequestCard, ...
+│   └── ui/                    # UiButton, UiField, UiSelect, UiStatePanel, ...
+├── composables/
+│   ├── useRequests.ts         # useRequests (список+URL), useRequestDetail, useRequestOverview, useRequestDictionaries
+│   ├── useDebounce.ts         # debounce для поиска
+│   ├── useAuth.ts
+│   └── useDensity.ts
+├── layouts/
+├── pages/
+│   ├── index.vue, login.vue, dashboard.vue, profile.vue
+│   └── requests/
+│       ├── index.vue          # список заявок (URL-состояние, skeleton/empty/error)
+│       └── [id].vue           # карточка заявки (loading/error/404)
+├── types/
+│   ├── api.ts                 # TypeScript-модели API
+│   └── request.ts             # UI-модели
+└── utils/
+    ├── api-transform.ts       # единая трансформация API → UI
+    ├── request-meta.ts
+    └── format.ts
+server/
+├── api/
+│   ├── requests/index.ts      # GET /api/requests
+│   ├── requests/[id].ts       # GET /api/requests/:id
+│   ├── users/index.ts
+│   ├── customers/index.ts
+│   └── categories/index.ts
+└── utils/data.ts              # mock-данные API, симулятор 429/500
 ```
-
-## Публикация на GitHub Pages
-
-В репозитории уже есть workflow `.github/workflows/deploy.yml`: при push в `main` он ставит зависимости, выполняет `npm run generate` с правильным `NUXT_APP_BASE_URL` (учитывает имя репозитория) и публикует `dist/` через GitHub Pages.
-
-1. Создайте репозиторий на GitHub и загрузите в него проект (ветка `main`).
-2. В настройках репозитория: **Settings → Pages → Source: GitHub Actions**.
-3. Сделайте push в `main` — сайт будет доступен по адресу `https://<логин>.github.io/<репозиторий>/`.
-
-Для локальной проверки сборки под подпапку: задайте `NUXT_APP_BASE_URL=/<репозиторий>/` перед `npm run generate`.

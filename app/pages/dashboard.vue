@@ -3,17 +3,9 @@ useHead({
   title: 'Обзор — WorkFlow',
 })
 
-const { requests, pending, error, stats, load } = useRequests()
+const { requests, pending, error, stats, retry } = useRequestOverview()
 
-onMounted(() => {
-  load()
-})
-
-const recent = computed(() =>
-  [...requests.value]
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-    .slice(0, 3),
-)
+const recent = computed(() => requests.value)
 
 const showSkeleton = computed(() => pending.value && recent.value.length === 0)
 </script>
@@ -40,10 +32,10 @@ const showSkeleton = computed(() => pending.value && recent.value.length === 0)
         v-else-if="error && recent.length === 0"
         tone="error"
         icon="alert"
-        title="Не удалось загрузить заявки"
-        description="Сервис временно недоступен. Попробуйте ещё раз."
+        :title="error.title"
+        :description="error.detail"
       >
-        <UiButton variant="primary" @click="load()">Повторить загрузку</UiButton>
+        <UiButton v-if="error.retriable" variant="primary" @click="retry()">Повторить загрузку</UiButton>
       </UiStatePanel>
 
       <RequestList v-else-if="recent.length" :requests="recent" label="Последние заявки" />

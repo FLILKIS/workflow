@@ -6,10 +6,10 @@ import { ASSIGNEES } from '~/data/requests'
 
 const route = useRoute()
 const { user } = useAuth()
-const { pending, error, load, getRequest, assignExecutor, setPriority, addComment } = useRequests()
 
 const id = computed(() => decodeURIComponent(String(route.params.id ?? '')).replace(/^#/, '').trim())
-const request = computed(() => getRequest(id.value))
+const { request, pending, error, assignExecutor, setPriority, addComment, retry, simulateError } =
+  useRequestDetail(id)
 
 const assignModalOpen = ref(false)
 const commentSubmitting = ref(false)
@@ -32,26 +32,22 @@ useHead({
   }),
 })
 
-onMounted(() => {
-  load()
-})
-
 function onAssigneeSelect(value: string): void {
-  assignExecutor(id.value, value || null)
+  assignExecutor(value || null)
 }
 
 function onPrioritySelect(value: string): void {
-  setPriority(id.value, value as RequestPriority)
+  setPriority(value as RequestPriority)
 }
 
 function onAssign(value: string | null): void {
-  assignExecutor(id.value, value)
+  assignExecutor(value)
 }
 
 function onCommentSubmit(text: string): void {
   commentSubmitting.value = true
   setTimeout(() => {
-    addComment(id.value, text, user.value.name)
+    addComment(text, user.value.name)
     commentSubmitting.value = false
   }, 350)
 }
@@ -77,10 +73,11 @@ function onCommentSubmit(text: string): void {
       v-else-if="error && !request"
       tone="error"
       icon="alert"
-      title="Не удалось загрузить заявку"
-      description="Сервис временно недоступен. Попробуйте ещё раз."
+      :title="error.title"
+      :description="error.detail"
     >
-      <UiButton variant="primary" @click="load()">Повторить загрузку</UiButton>
+      <UiButton v-if="error.retriable" variant="primary" @click="retry()">Повторить загрузку</UiButton>
+      <UiButton v-else variant="primary" to="/requests">К списку заявок</UiButton>
     </UiStatePanel>
 
     <!-- Заявка не найдена -->
@@ -170,6 +167,12 @@ function onCommentSubmit(text: string): void {
         :options="ASSIGNEES"
         @assign="onAssign"
       />
+
+      <div class="detail-debug">
+        <span>Проверка ошибок:</span>
+        <button type="button" @click="simulateError('429')">429</button>
+        <button type="button" @click="simulateError('500')">500</button>
+      </div>
     </template>
   </div>
 </template>
@@ -383,5 +386,32 @@ function onCommentSubmit(text: string): void {
     flex: 0 0 320px;
     width: 320px;
   }
+}
+
+.detail-debug {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--color-text-soft);
+  opacity: 0.7;
+}
+
+.detail-debug button {
+  padding: 2px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-soft);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.detail-debug button:hover {
+  color: var(--color-text);
+  background: var(--color-surface-2);
 }
 </style>

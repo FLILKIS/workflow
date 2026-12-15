@@ -1,123 +1,46 @@
 <script setup lang="ts">
-import type { DataScenario, RequestFilterState, RequestPriority } from '~/types/request'
-import { priorityWeight } from '~/utils/request-meta'
+import type { RequestPriority } from '~/types/request'
 
 useHead({
   title: 'Заявки — WorkFlow',
 })
 
-const route = useRoute()
-const router = useRouter()
-const { user } = useAuth()
 const { density } = useDensity()
-const { requests, pending, error, loaded, scenario, stats, load, addRequest } = useRequests()
-
-const PAGE_SIZE = 12
-const SCENARIOS: DataScenario[] = ['ready', 'loading', 'empty', 'error']
-
-function emptyFilters(): RequestFilterState {
-  return { search: '', status: 'all', priority: 'all', assignee: 'all', sort: 'new' }
-}
-
-const filters = ref<RequestFilterState>(emptyFilters())
-const page = ref(1)
-const createOpen = ref(false)
-
-const initialScenario = (() => {
-  const value = route.query.state
-  return typeof value === 'string' && (SCENARIOS as string[]).includes(value) ? (value as DataScenario) : null
-})()
-
-if (initialScenario) scenario.value = initialScenario
-
-const filtered = computed(() => {
-  const f = filters.value
-  const query = f.search.trim().toLowerCase()
-
-  const list = requests.value.filter((item) => {
-    if (f.status !== 'all' && item.status !== f.status) return false
-    if (f.priority !== 'all' && item.priority !== f.priority) return false
-    if (f.assignee === 'none' && item.assignee) return false
-    if (f.assignee !== 'all' && f.assignee !== 'none' && item.assignee !== f.assignee) return false
-    if (query) {
-      const haystack = `#${item.id} ${item.id} ${item.title} ${item.client}`.toLowerCase()
-      if (!haystack.includes(query)) return false
-    }
-    return true
-  })
-
-  const sorted = [...list]
-  switch (f.sort) {
-    case 'new':
-      sorted.sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() || b.id.localeCompare(a.id),
-      )
-      break
-    case 'old':
-      sorted.sort(
-        (a, b) =>
-          new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() || a.id.localeCompare(b.id),
-      )
-      break
-    case 'priority':
-      sorted.sort(
-        (a, b) =>
-          priorityWeight(b.priority) - priorityWeight(a.priority) ||
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-      )
-      break
-    case 'title':
-      sorted.sort((a, b) => a.title.localeCompare(b.title, 'ru'))
-      break
-  }
-  return sorted
-})
-
-const total = computed(() => filtered.value.length)
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
-const paged = computed(() => filtered.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE))
-
-const showSkeleton = computed(
-  () => scenario.value === 'loading' || (pending.value && requests.value.length === 0 && !error.value),
-)
-
-watch(
+const {
   filters,
-  () => {
-    page.value = 1
-  },
-  { deep: true },
-)
+  requests,
+  pending,
+  error,
+  stats,
+  page,
+  pageSize,
+  total,
+  isEmpty,
+  isFilteredEmpty,
+  hasActiveFilters,
+  hasPartialData,
+  retry,
+  setPage,
+  resetFilters,
+  simulateError,
+} = useRequests()
 
-watch(totalPages, (max) => {
-  if (page.value > max) page.value = max
-})
+const createOpen = ref(false)
+const partialDismissed = ref(false)
 
-watch(scenario, (value) => {
-  router.replace({ query: value === 'ready' ? {} : { state: value } })
-  load()
-})
+const activeSearch = computed(() => filters.value.search.trim())
 
-onMounted(() => {
-  load()
-})
-
-function resetFilters(): void {
-  filters.value = emptyFilters()
+function resetSearch(): void {
+  filters.value = { ...filters.value, search: '' }
 }
 
-function onCreate(payload: {
+function onCreate(_payload: {
   title: string
   client: string
   priority: RequestPriority
   description: string
 }): void {
-  const created = addRequest({ ...payload, author: user.value.name })
-  if (created) {
-    resetFilters()
-    page.value = 1
-  }
+  createOpen.value = false
 }
 </script>
 
@@ -137,31 +60,45 @@ function onCreate(payload: {
         <UiButton variant="primary" @click="createOpen = true">Создать заявку</UiButton>
       </div>
 
+      <!-- Результаты поиска -->
+      <div v-if="activeSearch && !pending && !error && hasActiveFilters" class="requests__notice" role="status">
+        <span>По запросу «{{ activeSearch }}» найдено: <strong>{{ total }}</strong></span>
+        <button type="button" class="requests__notice-action" @click="resetSearch">Сбросить поиск</button>
+      </div>
+
+      <!-- Часть данных недоступна -->
+      <div v-if="hasPartialData && !partialDismissed && !pending && !error" class="requests__notice requests__notice--warn">
+        <span>Часть данных заявки недоступна. Остальные обращения отображаются.</span>
+        <button type="button" class="requests__notice-action" @click="partialDismissed = true">Понятно</button>
+      </div>
+
       <RequestFilters v-model="filters" />
 
       <div class="requests__utility">
         <p class="requests__count" role="status" aria-live="polite">
-          <template v-if="!showSkeleton && !error && requests.length > 0">
-            Найдено: {{ total }} из {{ requests.length }}
-          </template>
+          <template v-if="!pending && !error">Найдено: {{ total }}</template>
         </p>
-        <RequestStateSwitch v-model="scenario" />
+        <div class="requests__debug">
+          <span>Проверка ошибок:</span>
+          <button type="button" @click="simulateError('429')">429</button>
+          <button type="button" @click="simulateError('500')">500</button>
+        </div>
       </div>
 
-      <RequestSkeleton v-if="showSkeleton" />
+      <RequestSkeleton v-if="pending" />
 
       <UiStatePanel
         v-else-if="error"
         tone="error"
         icon="alert"
-        title="Не удалось загрузить заявки"
-        description="Сервис временно недоступен. Попробуйте ещё раз."
+        :title="error.title"
+        :description="error.detail"
       >
-        <UiButton variant="primary" @click="load()">Повторить загрузку</UiButton>
+        <UiButton v-if="error.retriable" variant="primary" @click="retry()">Повторить загрузку</UiButton>
       </UiStatePanel>
 
       <UiStatePanel
-        v-else-if="requests.length === 0"
+        v-else-if="isEmpty && !hasActiveFilters"
         icon="inbox"
         title="Заявок пока нет"
         description="Обращения появятся здесь после создания."
@@ -170,21 +107,21 @@ function onCreate(payload: {
       </UiStatePanel>
 
       <UiStatePanel
-        v-else-if="total === 0"
+        v-else-if="isFilteredEmpty"
         icon="search"
         title="Ничего не найдено"
-        description="Попробуйте изменить условия поиска или сбросить фильтры."
+        description="Попробуйте изменить запрос или сбросить фильтры."
       >
         <UiButton variant="secondary" @click="resetFilters">Сбросить фильтры</UiButton>
       </UiStatePanel>
 
       <template v-else>
-        <RequestList id="requests-list" :requests="paged" :density="density" />
+        <RequestList id="requests-list" :requests="requests" :density="density" />
         <RequestPagination
           :page="page"
-          :page-size="PAGE_SIZE"
+          :page-size="pageSize"
           :total="total"
-          @update:page="page = $event"
+          @update:page="setPage"
         />
       </template>
     </section>
@@ -208,6 +145,43 @@ function onCreate(payload: {
   width: 100%;
 }
 
+.requests__notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--color-text-soft);
+}
+
+.requests__notice strong {
+  color: var(--color-text);
+}
+
+.requests__notice--warn {
+  border-color: var(--priority-high);
+}
+
+.requests__notice-action {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--color-link);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.requests__notice-action:hover {
+  text-decoration: underline;
+}
+
 .requests__utility {
   display: flex;
   flex-wrap: wrap;
@@ -223,6 +197,32 @@ function onCreate(payload: {
   line-height: 16px;
   font-weight: 500;
   color: var(--color-text-soft);
+}
+
+.requests__debug {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--color-text-soft);
+  opacity: 0.7;
+}
+
+.requests__debug button {
+  padding: 2px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-soft);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.requests__debug button:hover {
+  color: var(--color-text);
+  background: var(--color-surface-2);
 }
 
 @media (min-width: 768px) {
