@@ -2,9 +2,14 @@
 import type { RequestFilterState, RequestPriority, RequestStatus, SortOption } from '~/types/request'
 import { REQUEST_PRIORITIES, REQUEST_STATUSES } from '~/types/request'
 import { PRIORITY_META, STATUS_META } from '~/utils/request-meta'
-import { ASSIGNEES } from '~/data/requests'
 
-const props = defineProps<{ modelValue: RequestFilterState }>()
+const props = withDefaults(
+  defineProps<{
+    modelValue: RequestFilterState
+    assignees?: { value: string; label: string }[]
+  }>(),
+  { assignees: () => [] },
+)
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: RequestFilterState): void
@@ -24,11 +29,18 @@ const priorityOptions = computed(() => [
   ...REQUEST_PRIORITIES.map((priority) => ({ value: priority, label: PRIORITY_META[priority].label })),
 ])
 
-const assigneeOptions = [
-  { value: 'all', label: 'Все заявки' },
-  { value: 'none', label: 'Не назначен' },
-  ...ASSIGNEES.map((name) => ({ value: name, label: name })),
-]
+const assigneeOptions = computed(() => {
+  const options: { value: string; label: string }[] = [
+    { value: 'all', label: 'Все заявки' },
+    { value: 'none', label: 'Не назначен' },
+    ...props.assignees,
+  ]
+  const current = props.modelValue.assignee
+  if (current !== 'all' && current !== 'none' && !options.some((option) => option.value === current)) {
+    options.push({ value: current, label: 'Загрузка…' })
+  }
+  return options
+})
 
 const sortOptions = [
   { value: 'new', label: 'Сначала новые' },

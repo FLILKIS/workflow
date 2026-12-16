@@ -1,17 +1,16 @@
 <script setup lang="ts">
 import { useId } from 'vue'
-import { ASSIGNEE_FULL_NAMES } from '~/data/requests'
 
-interface Choice {
+export interface AssignOption {
   value: string
   label: string
-  hint: string
+  hint?: string
 }
 
 const props = defineProps<{
   open: boolean
   current: string | null
-  options: string[]
+  options: AssignOption[]
 }>()
 
 const emit = defineEmits<{
@@ -22,14 +21,7 @@ const emit = defineEmits<{
 const UNASSIGNED = ''
 const uid = useId()
 
-const choices = computed<Choice[]>(() => [
-  { value: UNASSIGNED, label: 'Не назначен', hint: 'Заявка останется в очереди' },
-  ...props.options.map((name) => ({
-    value: name,
-    label: name,
-    hint: ASSIGNEE_FULL_NAMES[name] ?? 'Исполнитель поддержки',
-  })),
-])
+const choices = computed<AssignOption[]>(() => props.options)
 
 const selected = ref<string>(props.current ?? UNASSIGNED)
 const radioEls = ref<HTMLButtonElement[]>([])
@@ -117,7 +109,7 @@ function confirm(): void {
         <span class="assign__radio" aria-hidden="true" />
         <span class="assign__body">
           <span class="assign__name">{{ choice.label }}</span>
-          <span class="assign__hint">{{ choice.hint }}</span>
+          <span v-if="choice.hint" class="assign__hint">{{ choice.hint }}</span>
         </span>
       </button>
     </div>

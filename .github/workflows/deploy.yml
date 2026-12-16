@@ -44,6 +44,7 @@ jobs:
         run: npm run generate
         env:
           NUXT_APP_BASE_URL: ${{ steps.base.outputs.path }}
+          NUXT_STATIC_API: '1'
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

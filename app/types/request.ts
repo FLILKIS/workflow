@@ -1,18 +1,14 @@
-export const REQUEST_STATUSES = [
-  'new',
-  'assigned',
-  'in_progress',
-  'waiting',
-  'escalated',
-  'resolved',
-  'closed',
-] as const
-export type RequestStatus = (typeof REQUEST_STATUSES)[number]
+import type { ApiRequestPriority, ApiRequestStatus, ApiSort } from '#shared/types/api'
+import { API_PRIORITIES, API_SORTS, API_STATUSES } from '#shared/types/api'
 
-export const REQUEST_PRIORITIES = ['critical', 'high', 'normal', 'low'] as const
-export type RequestPriority = (typeof REQUEST_PRIORITIES)[number]
+export const REQUEST_STATUSES = API_STATUSES
+export type RequestStatus = ApiRequestStatus
 
-export type SortOption = 'new' | 'old' | 'priority' | 'title'
+export const REQUEST_PRIORITIES = API_PRIORITIES
+export type RequestPriority = ApiRequestPriority
+
+export const SORT_OPTIONS = API_SORTS
+export type SortOption = ApiSort
 
 export interface TimelineEntry {
   id: string
@@ -27,6 +23,10 @@ export interface RequestComment {
   text: string
 }
 
+/**
+ * View-модель заявки: получается из DTO в `app/utils/api-mappers.ts`.
+ * Все поля приведены к безопасному виду — компоненты не знают о «дырах» в ответах API.
+ */
 export interface WorkflowRequest {
   id: string
   title: string
@@ -34,20 +34,26 @@ export interface WorkflowRequest {
   status: RequestStatus
   priority: RequestPriority
   client: string
+  clientId: string | null
   category: string
+  categoryId: string | null
   assignee: string | null
+  assigneeId: string | null
   createdBy: string
   createdAt: string
   updatedAt: string
   dueDate?: string
-  timeline: TimelineEntry[]
+  /** true, если в записи API не хватало части необязательных полей */
+  incomplete: boolean
   comments: RequestComment[]
+  timeline: TimelineEntry[]
 }
 
 export interface RequestFilterState {
   search: string
   status: RequestStatus | 'all'
   priority: RequestPriority | 'all'
+  /** 'all' | 'none' | id пользователя */
   assignee: string
   sort: SortOption
 }
@@ -58,7 +64,5 @@ export interface KpiStat {
   value: number | string
   caption: string
 }
-
-export type DataScenario = 'ready' | 'loading' | 'empty' | 'error'
 
 export type Density = 'comfortable' | 'compact'

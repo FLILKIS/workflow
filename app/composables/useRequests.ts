@@ -1,226 +1,299 @@
 import type {
-  DataScenario,
-  KpiStat,
-  RequestPriority,
-  RequestStatus,
-  WorkflowRequest,
-} from '~/types/request'
-import { MOCK_REQUESTS } from '~/data/requests'
-import { priorityLabel, statusLabel } from '~/utils/request-meta'
+  CreateRequestInput,
+  MockFailureCode,
+  RequestDetailDto,
+  RequestDetailResponse,
+  RequestsListMetaDto,
+  RequestsListResponse,
+} from '#shared/types/api'
+import type { KpiStat, RequestFilterState, RequestPriority, WorkflowRequest } from '~/types/request'
+import type { ApiErrorInfo } from '~/utils/api-errors'
+import { errorPanelText, parseApiError } from '~/utils/api-errors'
+import { mapRequest, mapRequestList, mapStats, totalFromStats } from '~/utils/api-mappers'
+import {
+  DEFAULT_FILTERS,
+  PAGE_SIZE,
+  buildApiQuery,
+  hasActiveFilters,
+  isCanonicalQuery,
+  parseListQuery,
+  serializeListQuery,
+} from '~/utils/request-query'
 
-function cloneMock(): WorkflowRequest[] {
-  return JSON.parse(JSON.stringify(MOCK_REQUESTS)) as WorkflowRequest[]
+export interface SelectOption {
+  value: string
+  label: string
 }
 
-function normalizeId(id: string | number): string {
-  return decodeURIComponent(String(id)).replace(/^#/, '').trim()
-}
-
-export interface NewRequestPayload {
+export interface CreateRequestFormPayload {
   title: string
-  client: string
+  customerId: string
   priority: RequestPriority
-  description?: string
-  author: string
+  description: string
 }
 
-let loadTimer: ReturnType<typeof setTimeout> | null = null
-
+/**
+ * Состояние страницы списка заявок:
+ * - фильтры, поиск (с debounce), сортировка и страница синхронизированы с URL;
+ * - данные грузятся через useAsyncData → GET /api/requests;
+ * - справочники — через useReferenceData (GET /api/users, /api/customers, /api/categories);
+ * - ошибки 429/500 превращаются в понятные сообщения с возможностью повтора.
+ */
 export function useRequests() {
-  const requests = useState<WorkflowRequest[]>('wf-requests', () => [])
-  const pending = useState<boolean>('wf-pending', () => false)
-  const error = useState<string | null>('wf-error', () => null)
-  const loaded = useState<boolean>('wf-loaded', () => false)
-  const scenario = useState<DataScenario>('wf-scenario', () => 'ready')
+  const route = useRoute()
+  const router = useRouter()
+  const { user } = useAuth()
+  const {
+    reference,
+    pending: referencePending,
+    error: referenceError,
+    refresh: refreshReference,
+  } = useReferenceData()
 
-  function load(): void {
-    if (loadTimer) {
-      clearTimeout(loadTimer)
-      loadTimer = null
-    }
-    pending.value = true
-    error.value = null
+  // ---------- URL ⇄ фильтры ----------
+  const routeState = computed(() => parseListQuery(route.query as Record<string, unknown>))
+  const routeFilters = computed<RequestFilterState>(() => routeState.value.filters)
+  const page = computed(() => routeState.value.page)
 
-    if (scenario.value === 'loading') {
-      return
-    }
+  // Поля формы: поиск меняется сразу, URL — после debounce; селекты применяются сразу.
+  const filters = reactive<RequestFilterState>({ ...routeFilters.value })
 
-    loadTimer = setTimeout(() => {
-      loadTimer = null
-      pending.value = false
+  // Ключи query, которые мы сами записали в URL: их «эхо» не должно перетирать ввод пользователя.
+  const ownKeys: string[] = []
 
-      if (scenario.value === 'error') {
-        error.value = 'Сервис временно недоступен'
+  function queryKey(f: RequestFilterState, p: number): string {
+    return JSON.stringify(serializeListQuery(f, p))
+  }
+
+  function navigate(nextFilters: RequestFilterState, nextPage: number, mode: 'replace' | 'push' = 'replace'): void {
+    const currentKey = queryKey(routeFilters.value, page.value)
+    const nextQuery = serializeListQuery(nextFilters, nextPage)
+    const nextKey = JSON.stringify(nextQuery)
+    if (nextKey === currentKey || ownKeys.includes(nextKey)) return
+    ownKeys.push(nextKey)
+    if (ownKeys.length > 12) ownKeys.shift()
+    void router[mode]({ query: nextQuery })
+  }
+
+  function applyFilterPatch(patch: Partial<RequestFilterState>): void {
+    navigate({ ...routeFilters.value, ...patch }, 1, 'replace')
+  }
+
+  // Внешнее изменение URL (назад/вперёд, прямой переход по ссылке): синхронизируем форму.
+  watch(
+    () => route.fullPath,
+    () => {
+      const key = queryKey(routeFilters.value, page.value)
+      const ownIndex = ownKeys.indexOf(key)
+      if (ownIndex !== -1) {
+        ownKeys.splice(ownIndex, 1)
         return
       }
+      Object.assign(filters, routeFilters.value)
+    },
+  )
 
-      if (scenario.value === 'empty') {
-        requests.value = []
-        loaded.value = true
+  // Debounce поиска: запрос уходит только после паузы в наборе.
+  const searchInput = toRef(filters, 'search')
+  const debouncedSearch = useDebounce(searchInput, 350)
+
+  watch(debouncedSearch, (value) => {
+    const normalized = value.trim()
+    if (normalized === routeFilters.value.search) return
+    applyFilterPatch({ search: normalized })
+  })
+
+  // Селекты фильтров применяются сразу.
+  watch(
+    () => [filters.status, filters.priority, filters.assignee, filters.sort] as const,
+    ([status, priority, assignee, sort]) => {
+      const current = routeFilters.value
+      if (
+        status === current.status &&
+        priority === current.priority &&
+        assignee === current.assignee &&
+        sort === current.sort
+      ) {
         return
       }
+      applyFilterPatch({ status, priority, assignee, sort })
+    },
+  )
 
-      if (!loaded.value || requests.value.length === 0) {
-        requests.value = cloneMock()
-      }
-      loaded.value = true
-    }, 650)
+  function onFiltersUpdate(next: RequestFilterState): void {
+    if (next.search !== filters.search) filters.search = next.search
+    if (next.status !== filters.status) filters.status = next.status
+    if (next.priority !== filters.priority) filters.priority = next.priority
+    if (next.assignee !== filters.assignee) filters.assignee = next.assignee
+    if (next.sort !== filters.sort) filters.sort = next.sort
   }
 
-  function getRequest(id: string | number): WorkflowRequest | undefined {
-    const key = normalizeId(id)
-    return requests.value.find((item) => item.id === key)
+  function clearSearch(): void {
+    filters.search = ''
+    if (routeFilters.value.search === '') return
+    applyFilterPatch({ search: '' })
   }
 
-  function touch(request: WorkflowRequest): void {
-    request.updatedAt = new Date().toISOString()
+  function resetFilters(): void {
+    Object.assign(filters, DEFAULT_FILTERS)
+    navigate({ ...DEFAULT_FILTERS }, 1, 'replace')
   }
 
-  function addTimeline(request: WorkflowRequest, text: string): void {
-    request.timeline.push({
-      id: `${request.id}-t${request.timeline.length + 1}-${Date.now()}`,
-      createdAt: new Date().toISOString(),
-      text,
-    })
+  function setPage(next: number): void {
+    const max = meta.value?.totalPages && meta.value.totalPages >= 1 ? meta.value.totalPages : 1
+    const safe = Math.min(Math.max(1, next), max)
+    navigate(routeFilters.value, safe, 'push')
   }
 
-  function assignExecutor(id: string, assignee: string | null): void {
-    const request = getRequest(id)
-    if (!request) return
-    const previous = request.assignee
-    if (previous === assignee) return
-    request.assignee = assignee
-    if (request.status === 'new' && assignee) {
-      const oldStatus = request.status
-      request.status = 'assigned'
-      addTimeline(request, `Статус изменён: ${statusLabel(oldStatus)} → ${statusLabel(request.status)}`)
+  // ---------- Загрузка данных ----------
+  const transientFailure = ref<MockFailureCode | null>(null)
+
+  async function fetchList(): Promise<RequestsListResponse> {
+    const headers: Record<string, string> = {}
+    const failure = transientFailure.value
+    if (failure) headers['X-Mock-Fail'] = failure
+    try {
+      return await $fetch<RequestsListResponse>('/api/requests', {
+        query: buildApiQuery(routeFilters.value, page.value, PAGE_SIZE),
+        headers,
+      })
+    } finally {
+      if (failure) transientFailure.value = null
     }
-    const text = assignee
-      ? `Исполнитель назначен: ${assignee}`
-      : 'Исполнитель снят с заявки'
-    addTimeline(request, text)
-    touch(request)
   }
 
-  function setPriority(id: string, priority: RequestPriority): void {
-    const request = getRequest(id)
-    if (!request || request.priority === priority) return
-    const oldPriority = request.priority
-    request.priority = priority
-    addTimeline(request, `Приоритет изменён: ${priorityLabel(oldPriority)} → ${priorityLabel(priority)}`)
-    touch(request)
+  const apiQueryKey = computed(() =>
+    JSON.stringify(buildApiQuery(routeFilters.value, page.value, PAGE_SIZE)),
+  )
+
+  const { data, pending, error, refresh } = useAsyncData<RequestsListResponse>('requests-list', fetchList, {
+    watch: [apiQueryKey],
+  })
+
+  const list = computed<WorkflowRequest[]>(() =>
+    data.value ? mapRequestList(data.value.items, reference.value) : [],
+  )
+  const meta = computed<RequestsListMetaDto | null>(() => data.value?.meta ?? null)
+  const total = computed(() => (typeof meta.value?.total === 'number' ? meta.value.total : 0))
+  const totalAll = computed(() => totalFromStats(meta.value?.stats))
+  const totalPages = computed(() =>
+    typeof meta.value?.totalPages === 'number' && meta.value.totalPages >= 1 ? meta.value.totalPages : 1,
+  )
+  const stats = computed<KpiStat[]>(() => mapStats(meta.value?.stats))
+
+  const loading = computed(
+    () => (pending.value && !error.value) || (referencePending.value && !referenceError.value),
+  )
+
+  const errorInfo = computed<ApiErrorInfo | null>(() => {
+    const source = error.value ?? referenceError.value
+    return source ? parseApiError(source) : null
+  })
+
+  const errorText = computed(() => (errorInfo.value ? errorPanelText(errorInfo.value, 'заявки') : null))
+
+  const activeSearch = computed(() => routeFilters.value.search)
+  const hasFilters = computed(() => hasActiveFilters(routeFilters.value))
+
+  // API нормализует страницу (например, page=99 → последняя доступная) — приводим URL к ней.
+  watch(meta, (value) => {
+    if (value && typeof value.page === 'number' && value.page !== page.value) {
+      navigate(routeFilters.value, value.page, 'replace')
+    }
+  })
+
+  // ---------- Дополнительные элементы интерфейса ----------
+  const incompleteDismissed = ref(false)
+  const hasIncomplete = computed(() => list.value.some((item) => item.incomplete))
+  const showIncompleteNotice = computed(
+    () =>
+      !loading.value &&
+      !errorInfo.value &&
+      hasIncomplete.value &&
+      !incompleteDismissed.value &&
+      !activeSearch.value,
+  )
+
+  function dismissIncomplete(): void {
+    incompleteDismissed.value = true
   }
 
-  function addComment(id: string, text: string, author: string): void {
-    const request = getRequest(id)
-    if (!request) return
-    request.comments.push({
-      id: `${request.id}-c${request.comments.length + 1}-${Date.now()}`,
-      author,
-      createdAt: new Date().toISOString(),
-      text,
-    })
-    addTimeline(request, `Комментарий добавлен · ${author}`)
-    touch(request)
+  const assigneeOptions = computed<SelectOption[]>(() =>
+    reference.value.users.map((item) => ({ value: item.id, label: item.shortName })),
+  )
+
+  const customerOptions = computed<SelectOption[]>(() =>
+    reference.value.customers.map((item) => ({ value: item.id, label: item.name })),
+  )
+
+  // ---------- Повтор запроса и имитация временных сбоев ----------
+  async function retry(): Promise<void> {
+    const tasks: Promise<unknown>[] = []
+    if (error.value) tasks.push(refresh())
+    if (referenceError.value) tasks.push(refreshReference())
+    if (tasks.length === 0) tasks.push(refresh())
+    await Promise.all(tasks)
   }
 
-  function addRequest(payload: NewRequestPayload): WorkflowRequest | null {
-    const title = payload.title.trim()
-    if (!title) return null
+  /** Следующий GET /api/requests завершится ошибкой 429 или 500 — для проверки повторной загрузки. */
+  async function simulateFailure(code: MockFailureCode): Promise<void> {
+    transientFailure.value = code
+    await refresh()
+  }
 
-    const maxId = requests.value.reduce((max, item) => Math.max(max, Number.parseInt(item.id, 10) || 0), 1000)
-    const now = new Date()
-    const due = new Date(now)
-    due.setDate(due.getDate() + 2)
-
-    const created: WorkflowRequest = {
-      id: String(maxId + 1),
-      title,
-      description: payload.description?.trim() || 'Описание не указано.',
-      status: 'new',
+  // ---------- Создание заявки ----------
+  async function createRequest(payload: CreateRequestFormPayload): Promise<WorkflowRequest> {
+    const body: CreateRequestInput = {
+      title: payload.title,
+      customerId: payload.customerId || null,
       priority: payload.priority,
-      client: payload.client,
-      category: 'Обращение',
-      assignee: null,
-      createdBy: payload.author,
-      createdAt: now.toISOString(),
-      updatedAt: now.toISOString(),
-      dueDate: due.toISOString(),
-      timeline: [
-        {
-          id: `t-${Date.now()}`,
-          createdAt: now.toISOString(),
-          text: `Заявка создана · ${payload.author}`,
-        },
-      ],
-      comments: [],
+      description: payload.description || undefined,
+      author: user.value.name,
     }
-    created.timeline[0]!.id = `${created.id}-t1`
-
-    requests.value.unshift(created)
-    if (scenario.value === 'empty' || scenario.value === 'error') {
-      scenario.value = 'ready'
-    }
-    loaded.value = true
-    return created
+    const response = await $fetch<RequestDetailResponse>('/api/requests', { method: 'POST', body })
+    void refreshNuxtData(['requests-list', 'wf-dashboard'])
+    return mapRequest(response.item as RequestDetailDto, reference.value)
   }
 
-  function resetToReady(): void {
-    scenario.value = 'ready'
-    error.value = null
-    if (!loaded.value || requests.value.length === 0) {
-      requests.value = cloneMock()
-      loaded.value = true
+  onMounted(() => {
+    // Приводим URL к каноническому виду: убираем неизвестные/некорректные параметры и значения по умолчанию.
+    const normalized = serializeListQuery(routeFilters.value, page.value)
+    if (!isCanonicalQuery(route.query as Record<string, unknown>, normalized)) {
+      const key = JSON.stringify(normalized)
+      if (!ownKeys.includes(key)) {
+        ownKeys.push(key)
+        if (ownKeys.length > 12) ownKeys.shift()
+        void router.replace({ query: normalized })
+      }
     }
-  }
-
-  function countBy(...statuses: RequestStatus[]): number {
-    return requests.value.filter((item) => statuses.includes(item.status)).length
-  }
-
-  const stats = computed<KpiStat[]>(() => {
-    const showDash = pending.value && requests.value.length === 0
-    return [
-      {
-        key: 'new',
-        label: 'Новые заявки',
-        value: showDash ? '—' : countBy('new'),
-        caption: 'Ожидают назначения',
-      },
-      {
-        key: 'in_progress',
-        label: 'В работе',
-        value: showDash ? '—' : countBy('assigned', 'in_progress'),
-        caption: 'Назначены исполнителям',
-      },
-      {
-        key: 'waiting',
-        label: 'Ожидают ответа',
-        value: showDash ? '—' : countBy('waiting', 'escalated'),
-        caption: 'Нужна информация',
-      },
-      {
-        key: 'resolved',
-        label: 'Решены',
-        value: showDash ? '—' : countBy('resolved', 'closed'),
-        caption: 'За эту неделю',
-      },
-    ]
+    if (data.value) void refresh()
   })
 
   return {
-    requests,
-    pending,
-    error,
-    loaded,
-    scenario,
+    filters,
+    page,
+    list,
+    meta,
+    total,
+    totalAll,
+    totalPages,
     stats,
-    load,
-    getRequest,
-    assignExecutor,
-    setPriority,
-    addComment,
-    addRequest,
-    resetToReady,
+    loading,
+    errorInfo,
+    errorText,
+    activeSearch,
+    hasFilters,
+    showIncompleteNotice,
+    assigneeOptions,
+    customerOptions,
+    pending,
+    onFiltersUpdate,
+    clearSearch,
+    resetFilters,
+    setPage,
+    retry,
+    simulateFailure,
+    createRequest,
+    dismissIncomplete,
   }
 }

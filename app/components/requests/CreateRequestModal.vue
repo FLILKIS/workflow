@@ -1,36 +1,42 @@
 <script setup lang="ts">
 import type { RequestPriority } from '~/types/request'
 import { PRIORITY_META } from '~/utils/request-meta'
-import { CLIENTS } from '~/data/requests'
 
-export interface CreateRequestPayload {
+export interface CreateRequestFormPayload {
   title: string
-  client: string
+  customerId: string
   priority: RequestPriority
   description: string
 }
 
-const props = defineProps<{ open: boolean }>()
+const props = withDefaults(
+  defineProps<{
+    open: boolean
+    customers: { value: string; label: string }[]
+    submitting?: boolean
+    submitError?: string
+  }>(),
+  { submitting: false },
+)
 
 const emit = defineEmits<{
   (e: 'update:open', value: boolean): void
-  (e: 'create', payload: CreateRequestPayload): void
+  (e: 'create', payload: CreateRequestFormPayload): void
 }>()
 
 const title = ref('')
 const description = ref('')
-const client = ref<string>(CLIENTS[0] ?? '')
+const customerId = ref('')
 const priority = ref<RequestPriority>('normal')
 const titleError = ref('')
 
-const clientOptions = CLIENTS.map((name) => ({ value: name, label: name }))
 const priorityOptions = (Object.keys(PRIORITY_META) as RequestPriority[]).map((value) => ({
   value,
   label: PRIORITY_META[value].label,
 }))
 
-function setClient(value: string): void {
-  client.value = value
+function setCustomer(value: string): void {
+  customerId.value = value
 }
 
 function setPriority(value: string): void {
@@ -43,9 +49,18 @@ watch(
     if (isOpen) {
       title.value = ''
       description.value = ''
-      client.value = CLIENTS[0] ?? ''
+      customerId.value = props.customers[0]?.value ?? ''
       priority.value = 'normal'
       titleError.value = ''
+    }
+  },
+)
+
+watch(
+  () => props.customers,
+  (list) => {
+    if (!list.some((item) => item.value === customerId.value)) {
+      customerId.value = list[0]?.value ?? ''
     }
   },
 )
@@ -58,6 +73,7 @@ watch(
 )
 
 function submit(): void {
+  if (props.submitting) return
   const value = title.value.trim()
   if (value.length < 3) {
     titleError.value = 'Укажите название заявки (минимум 3 символа)'
@@ -65,11 +81,10 @@ function submit(): void {
   }
   emit('create', {
     title: value,
-    client: client.value,
+    customerId: customerId.value,
     priority: priority.value,
     description: description.value.trim(),
   })
-  emit('update:open', false)
 }
 </script>
 
@@ -80,12 +95,13 @@ function submit(): void {
     description="Заполните основные поля — заявка появится в списке со статусом «Новая»."
     @update:open="emit('update:open', $event)"
   >
-    <form id="create-request-form" class="create-form" novalidate @submit.prevent="submit">
+    <form class="create-form" novalidate @submit.prevent="submit">
       <UiField
         v-model="title"
         label="Название заявки"
         placeholder="Например, Не работает доступ к CRM"
         :error="titleError"
+        :disabled="submitting"
         required
       />
 
@@ -95,22 +111,34 @@ function submit(): void {
         label="Описание"
         placeholder="Опишите проблему или задачу…"
         :rows="4"
+        :disabled="submitting"
       />
 
       <div class="create-form__row">
-        <UiSelect label="Клиент" :model-value="client" :options="clientOptions" @update:model-value="setClient" />
+        <UiSelect
+          label="Клиент"
+          :model-value="customerId"
+          :options="customers"
+          :disabled="submitting || customers.length === 0"
+          @update:model-value="setCustomer"
+        />
         <UiSelect
           label="Приоритет"
           :model-value="priority"
           :options="priorityOptions"
+          :disabled="submitting"
           @update:model-value="setPriority"
         />
       </div>
+
+      <p v-if="submitError" class="create-form__error" role="alert">{{ submitError }}</p>
     </form>
 
     <template #footer>
-      <UiButton variant="ghost" @click="emit('update:open', false)">Отмена</UiButton>
-      <UiButton variant="primary" type="submit" @click="submit">Создать заявку</UiButton>
+      <UiButton variant="ghost" :disabled="submitting" @click="emit('update:open', false)">Отмена</UiButton>
+      <UiButton variant="primary" :loading="submitting" :disabled="submitting" @click="submit">
+        Создать заявку
+      </UiButton>
     </template>
   </UiModal>
 </template>
@@ -126,6 +154,14 @@ function submit(): void {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
+}
+
+.create-form__error {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--priority-critical);
 }
 
 @media (min-width: 480px) {

@@ -11,6 +11,14 @@ export default defineNuxtConfig({
 
   components: [{ path: '~/components', pathPrefix: false }],
 
+  // На GitHub Pages (static) API обслуживает клиентский fallback с тем же обработчиком.
+  // В dev/node-режиме работают настоящие Nitro-роуты server/api/**.
+  runtimeConfig: {
+    public: {
+      staticApi: process.env.NUXT_STATIC_API === '1',
+    },
+  },
+
   app: {
     baseURL,
     head: {

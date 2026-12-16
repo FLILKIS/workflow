@@ -3,19 +3,7 @@ useHead({
   title: 'Обзор — WorkFlow',
 })
 
-const { requests, pending, error, stats, load } = useRequests()
-
-onMounted(() => {
-  load()
-})
-
-const recent = computed(() =>
-  [...requests.value]
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-    .slice(0, 3),
-)
-
-const showSkeleton = computed(() => pending.value && recent.value.length === 0)
+const { recent, stats, loading, errorInfo, errorText, retry } = useDashboard()
 </script>
 
 <template>
@@ -34,16 +22,16 @@ const showSkeleton = computed(() => pending.value && recent.value.length === 0)
         <UiButton variant="primary" to="/requests">Все заявки</UiButton>
       </div>
 
-      <RequestSkeleton v-if="showSkeleton" :rows="3" label="Загружаем заявки…" />
+      <RequestSkeleton v-if="loading" :rows="3" label="Загружаем заявки…" />
 
       <UiStatePanel
-        v-else-if="error && recent.length === 0"
+        v-else-if="errorInfo && errorText"
         tone="error"
-        icon="alert"
-        title="Не удалось загрузить заявки"
-        description="Сервис временно недоступен. Попробуйте ещё раз."
+        :icon="errorInfo.kind === 'rate-limit' ? 'clock' : 'alert'"
+        :title="errorText.title"
+        :description="errorText.description"
       >
-        <UiButton variant="primary" @click="load()">Повторить загрузку</UiButton>
+        <UiButton variant="primary" @click="retry">Повторить загрузку</UiButton>
       </UiStatePanel>
 
       <RequestList v-else-if="recent.length" :requests="recent" label="Последние заявки" />

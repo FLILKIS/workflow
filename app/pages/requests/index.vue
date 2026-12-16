@@ -1,122 +1,60 @@
 <script setup lang="ts">
-import type { DataScenario, RequestFilterState, RequestPriority } from '~/types/request'
-import { priorityWeight } from '~/utils/request-meta'
+import type { CreateRequestFormPayload } from '~/composables/useRequests'
+import { PAGE_SIZE } from '~/utils/request-query'
 
 useHead({
   title: 'Заявки — WorkFlow',
 })
 
-const route = useRoute()
-const router = useRouter()
-const { user } = useAuth()
 const { density } = useDensity()
-const { requests, pending, error, loaded, scenario, stats, load, addRequest } = useRequests()
-
-const PAGE_SIZE = 12
-const SCENARIOS: DataScenario[] = ['ready', 'loading', 'empty', 'error']
-
-function emptyFilters(): RequestFilterState {
-  return { search: '', status: 'all', priority: 'all', assignee: 'all', sort: 'new' }
-}
-
-const filters = ref<RequestFilterState>(emptyFilters())
-const page = ref(1)
-const createOpen = ref(false)
-
-const initialScenario = (() => {
-  const value = route.query.state
-  return typeof value === 'string' && (SCENARIOS as string[]).includes(value) ? (value as DataScenario) : null
-})()
-
-if (initialScenario) scenario.value = initialScenario
-
-const filtered = computed(() => {
-  const f = filters.value
-  const query = f.search.trim().toLowerCase()
-
-  const list = requests.value.filter((item) => {
-    if (f.status !== 'all' && item.status !== f.status) return false
-    if (f.priority !== 'all' && item.priority !== f.priority) return false
-    if (f.assignee === 'none' && item.assignee) return false
-    if (f.assignee !== 'all' && f.assignee !== 'none' && item.assignee !== f.assignee) return false
-    if (query) {
-      const haystack = `#${item.id} ${item.id} ${item.title} ${item.client}`.toLowerCase()
-      if (!haystack.includes(query)) return false
-    }
-    return true
-  })
-
-  const sorted = [...list]
-  switch (f.sort) {
-    case 'new':
-      sorted.sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() || b.id.localeCompare(a.id),
-      )
-      break
-    case 'old':
-      sorted.sort(
-        (a, b) =>
-          new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() || a.id.localeCompare(b.id),
-      )
-      break
-    case 'priority':
-      sorted.sort(
-        (a, b) =>
-          priorityWeight(b.priority) - priorityWeight(a.priority) ||
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-      )
-      break
-    case 'title':
-      sorted.sort((a, b) => a.title.localeCompare(b.title, 'ru'))
-      break
-  }
-  return sorted
-})
-
-const total = computed(() => filtered.value.length)
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
-const paged = computed(() => filtered.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE))
-
-const showSkeleton = computed(
-  () => scenario.value === 'loading' || (pending.value && requests.value.length === 0 && !error.value),
-)
-
-watch(
+const {
   filters,
-  () => {
-    page.value = 1
-  },
-  { deep: true },
-)
+  page,
+  list,
+  meta,
+  total,
+  totalAll,
+  stats,
+  loading,
+  errorInfo,
+  errorText,
+  activeSearch,
+  hasFilters,
+  showIncompleteNotice,
+  assigneeOptions,
+  customerOptions,
+  onFiltersUpdate,
+  clearSearch,
+  resetFilters,
+  setPage,
+  retry,
+  simulateFailure,
+  createRequest,
+  dismissIncomplete,
+} = useRequests()
 
-watch(totalPages, (max) => {
-  if (page.value > max) page.value = max
-})
+const createOpen = ref(false)
+const createSubmitting = ref(false)
+const createError = ref('')
 
-watch(scenario, (value) => {
-  router.replace({ query: value === 'ready' ? {} : { state: value } })
-  load()
-})
-
-onMounted(() => {
-  load()
-})
-
-function resetFilters(): void {
-  filters.value = emptyFilters()
+function openCreate(): void {
+  createError.value = ''
+  createOpen.value = true
 }
 
-function onCreate(payload: {
-  title: string
-  client: string
-  priority: RequestPriority
-  description: string
-}): void {
-  const created = addRequest({ ...payload, author: user.value.name })
-  if (created) {
-    resetFilters()
-    page.value = 1
+async function onCreate(payload: CreateRequestFormPayload): Promise<void> {
+  if (createSubmitting.value) return
+  createSubmitting.value = true
+  createError.value = ''
+  try {
+    const created = await createRequest(payload)
+    createOpen.value = false
+    await navigateTo(`/requests/${created.id}`)
+  } catch (caught) {
+    const info = parseApiError(caught)
+    createError.value = `${info.title}: ${info.message}`
+  } finally {
+    createSubmitting.value = false
   }
 }
 </script>
@@ -128,68 +66,91 @@ function onCreate(payload: {
       <p class="page-subtitle">Заявки, которые требуют вашего внимания</p>
     </header>
 
+    <!-- Результат поиска: «По запросу «…» найдено: N» + сброс -->
+    <RequestNotice
+      v-if="activeSearch && !loading && !errorInfo && meta"
+      :text="`По запросу «${activeSearch}» найдено: ${total}`"
+    >
+      <UiButton variant="secondary" @click="clearSearch">Сбросить поиск</UiButton>
+    </RequestNotice>
+
+    <!-- Неполные данные в одной из записей -->
+    <RequestNotice
+      v-else-if="showIncompleteNotice"
+      text="Часть данных заявки недоступна. Остальные обращения отображаются."
+    >
+      <UiButton variant="secondary" @click="dismissIncomplete">Понятно</UiButton>
+    </RequestNotice>
+
     <KpiGrid :stats="stats" />
 
     <section class="requests" aria-labelledby="requests-title">
       <h2 id="requests-title" class="section-title">Заявки</h2>
 
       <div class="requests__create">
-        <UiButton variant="primary" @click="createOpen = true">Создать заявку</UiButton>
+        <UiButton variant="primary" @click="openCreate">Создать заявку</UiButton>
       </div>
 
-      <RequestFilters v-model="filters" />
+      <RequestFilters
+        :model-value="filters"
+        :assignees="assigneeOptions"
+        @update:model-value="onFiltersUpdate"
+      />
 
       <div class="requests__utility">
         <p class="requests__count" role="status" aria-live="polite">
-          <template v-if="!showSkeleton && !error && requests.length > 0">
-            Найдено: {{ total }} из {{ requests.length }}
-          </template>
+          <template v-if="!loading && !errorInfo && meta">Найдено: {{ total }} из {{ totalAll }}</template>
         </p>
-        <RequestStateSwitch v-model="scenario" />
+        <RequestFailureSwitch :disabled="loading" @fail="simulateFailure" />
       </div>
 
-      <RequestSkeleton v-if="showSkeleton" />
+      <!-- Загрузка -->
+      <RequestSkeleton v-if="loading" />
 
+      <!-- Ошибка загрузки: 429/500/сеть, с повтором запроса -->
       <UiStatePanel
-        v-else-if="error"
+        v-else-if="errorInfo && errorText"
         tone="error"
-        icon="alert"
-        title="Не удалось загрузить заявки"
-        description="Сервис временно недоступен. Попробуйте ещё раз."
+        :icon="errorInfo.kind === 'rate-limit' ? 'clock' : 'alert'"
+        :title="errorText.title"
+        :description="errorText.description"
       >
-        <UiButton variant="primary" @click="load()">Повторить загрузку</UiButton>
+        <UiButton variant="primary" @click="retry">Повторить загрузку</UiButton>
       </UiStatePanel>
 
+      <!-- Пустой ответ API без активных фильтров -->
       <UiStatePanel
-        v-else-if="requests.length === 0"
+        v-else-if="list.length === 0 && !hasFilters"
         icon="inbox"
         title="Заявок пока нет"
         description="Обращения появятся здесь после создания."
       >
-        <UiButton variant="primary" @click="createOpen = true">Создать заявку</UiButton>
+        <UiButton variant="primary" @click="openCreate">Создать заявку</UiButton>
       </UiStatePanel>
 
+      <!-- Пустой результат при активных поиске/фильтрах -->
       <UiStatePanel
-        v-else-if="total === 0"
+        v-else-if="list.length === 0"
         icon="search"
         title="Ничего не найдено"
-        description="Попробуйте изменить условия поиска или сбросить фильтры."
+        description="Попробуйте изменить запрос или сбросить фильтры."
       >
         <UiButton variant="secondary" @click="resetFilters">Сбросить фильтры</UiButton>
       </UiStatePanel>
 
       <template v-else>
-        <RequestList id="requests-list" :requests="paged" :density="density" />
-        <RequestPagination
-          :page="page"
-          :page-size="PAGE_SIZE"
-          :total="total"
-          @update:page="page = $event"
-        />
+        <RequestList id="requests-list" :requests="list" :density="density" />
+        <RequestPagination :page="page" :page-size="PAGE_SIZE" :total="total" @update:page="setPage" />
       </template>
     </section>
 
-    <CreateRequestModal v-model:open="createOpen" @create="onCreate" />
+    <CreateRequestModal
+      v-model:open="createOpen"
+      :customers="customerOptions"
+      :submitting="createSubmitting"
+      :submit-error="createError"
+      @create="onCreate"
+    />
   </div>
 </template>
 

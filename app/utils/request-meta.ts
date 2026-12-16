@@ -1,4 +1,5 @@
-import type { RequestPriority, RequestStatus } from '~/types/request'
+import type { RequestPriority, RequestStatus, SortOption } from '~/types/request'
+import { REQUEST_PRIORITIES, REQUEST_STATUSES, SORT_OPTIONS } from '~/types/request'
 
 export interface StatusMeta {
   value: RequestStatus
@@ -30,6 +31,21 @@ export const PRIORITY_META: Record<RequestPriority, PriorityMeta> = {
   high: { value: 'high', label: 'Высокий', color: 'var(--priority-high)', icon: 'chevrons-up', weight: 3 },
   normal: { value: 'normal', label: 'Обычный', color: 'var(--priority-normal)', icon: 'equals', weight: 2 },
   low: { value: 'low', label: 'Низкий', color: 'var(--priority-low)', icon: 'chevron-down', weight: 1 },
+}
+
+export const DEFAULT_REQUEST_STATUS: RequestStatus = 'new'
+export const DEFAULT_REQUEST_PRIORITY: RequestPriority = 'normal'
+
+export function isRequestStatus(value: unknown): value is RequestStatus {
+  return typeof value === 'string' && (REQUEST_STATUSES as readonly string[]).includes(value)
+}
+
+export function isRequestPriority(value: unknown): value is RequestPriority {
+  return typeof value === 'string' && (REQUEST_PRIORITIES as readonly string[]).includes(value)
+}
+
+export function isSortOption(value: unknown): value is SortOption {
+  return typeof value === 'string' && (SORT_OPTIONS as readonly string[]).includes(value)
 }
 
 export function statusLabel(status: RequestStatus): string {

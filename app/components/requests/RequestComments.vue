@@ -5,6 +5,7 @@ const props = withDefaults(
   defineProps<{
     comments: RequestComment[]
     submitting?: boolean
+    submitError?: string
   }>(),
   { submitting: false },
 )
@@ -74,6 +75,7 @@ watch(
         <UiButton type="submit" :disabled="!canSubmit" :loading="submitting">Отправить комментарий</UiButton>
         <span class="comments__hint">Ctrl + Enter — отправить</span>
       </div>
+      <p v-if="submitError" class="comments__submit-error" role="alert">{{ submitError }}</p>
     </form>
   </div>
 </template>
@@ -139,5 +141,13 @@ watch(
   font-size: 12px;
   line-height: 16px;
   color: var(--color-text-muted);
+}
+
+.comments__submit-error {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--priority-critical);
 }
 </style>
